@@ -950,8 +950,9 @@
               </div>
               <div class="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs" aria-live="polite">
                 <strong>NAV คาดการณ์ล่าสุด</strong> <span id="goldForecastValue" class="font-bold text-purple-700">—</span>
-                <button type="button" class="ml-2 font-semibold text-amber-800" onclick="fetchGoldPrices()">รีเฟรชราคา</button>
+                <button type="button" class="ml-2 font-semibold text-amber-800" onclick="refreshGoldModel()">รีเฟรชข้อมูล</button>
                 <p id="goldForecastQuotes" class="mt-2">กำลังโหลดราคา GLD และ USD/THB</p>
+                <p id="goldForecastCoverage" class="mt-2"></p>
                 <p id="goldForecastAccuracy" class="mt-2"></p>
               </div>
               <div id="gold_chart_div" class="h-[320px] w-full"></div>
@@ -1621,7 +1622,7 @@
         }
         if(pageId === 'gold') {
           if(goldMarketData.length === 0) fetchGoldPrices();
-          if(goldDataRaw.length > 0) drawGoldDashboard();
+          if (!document.getElementById('subGoldTabModel').classList.contains('hidden')) refreshGoldModel();
         }
         if(pageId === 'analysis' && ytdData.length > 0) drawAnalysisDashboard();
       }
@@ -1629,6 +1630,7 @@
       function processData(response) {
         try {
             if (!response || !response.data) return;
+            updateGoldActuals(response);
             globalHeaders = response.headers;
             var data = response.data.filter(row => row[0] && String(row[0]).trim() !== '');
             if(data.length === 0) return;
@@ -3226,8 +3228,7 @@
           document.getElementById('subGoldTabModel').classList.remove('hidden');
           document.getElementById('btnGoldTabModel').className = "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold text-amber-700 bg-amber-100/80 shadow-xs transition-all flex items-center justify-center gap-2";
           drawGoldDashboard();
-          if (goldDataRaw.length === 0) callBackend('getGoldData').then(processGoldData).catch(console.warn);
-          fetchGoldPrices();
+          refreshGoldModel();
         } else if (tab === 'info') {
           document.getElementById('subGoldTabInfo').classList.remove('hidden');
           document.getElementById('btnGoldTabInfo').className = "flex-1 py-2.5 px-3 rounded-xl text-xs font-bold text-amber-700 bg-amber-100/80 shadow-xs transition-all flex items-center justify-center gap-2";
@@ -3580,19 +3581,97 @@
         return factors.length % 2 ? factors[middle] : (factors[middle - 1] + factors[middle]) / 2;
       }
 
+      let goldHistoricalPrices = [];
+      let goldActualNav = new Map();
+      let goldModelRefresh;
+      let goldHistoryLoaded = false;
+
+      function goldDateKey(raw) {
+        if (typeof raw === 'string' && raw.includes('T') && Number.isFinite(Date.parse(raw))) {
+          const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit'
+          }).formatToParts(new Date(raw));
+          const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+          return values.year + '-' + values.month + '-' + values.day;
+        }
+        return GpfMath.date(raw);
+      }
+
+      function updateGoldActuals(response) {
+        const column = response?.headers?.findIndex(header => String(header).trim() === 'แผนทองคำ');
+        if (!(column > 0) || !Array.isArray(response.data)) return;
+        const actuals = new Map();
+        for (const row of response.data) {
+          const date = goldDateKey(row[0]);
+          const nav = positiveGoldNumber(row[column]);
+          if (date && nav !== null) actuals.set(date, nav);
+        }
+        if (actuals.size) goldActualNav = actuals;
+      }
+
       function goldNavHistory() {
-        return goldDataRaw.filter(row => [row[1], row[2], row[3]]
-          .every(value => positiveGoldNumber(value) !== null));
+        const rows = new Map();
+        for (const row of goldDataRaw) {
+          const date = goldDateKey(row[0]);
+          if (date) rows.set(date, [date, ...row.slice(1)]);
+        }
+        for (const [date, gld, fx] of goldHistoricalPrices) {
+          const existing = rows.get(date);
+          if (positiveGoldNumber(existing?.[1]) === null || positiveGoldNumber(existing?.[2]) === null) {
+            rows.set(date, [date, gld, fx, existing?.[3], existing?.[4]]);
+          }
+        }
+        for (const [date, nav] of goldActualNav) {
+          const row = rows.get(date) || [date];
+          if (positiveGoldNumber(row[3]) === null) row[3] = nav;
+          rows.set(date, row);
+        }
+        return Array.from(rows.values()).sort((a, b) => a[0].localeCompare(b[0]));
       }
 
       function goldNavBacktest(history) {
-        return new Map(history.slice(GOLD_NAV_LOOKBACK).map((row, index) => [
-          row, goldNavFactor(history.slice(index, index + GOLD_NAV_LOOKBACK)) * row[1] * row[2]
-        ]));
+        const estimates = new Map();
+        const previous = [];
+        for (const row of history) {
+          if ([row[1], row[2]].some(value => positiveGoldNumber(value) === null)) continue;
+          if (previous.length === GOLD_NAV_LOOKBACK) {
+            estimates.set(row, goldNavFactor(previous) * row[1] * row[2]);
+          }
+          if (positiveGoldNumber(row[3]) !== null) {
+            previous.push(row);
+            if (previous.length > GOLD_NAV_LOOKBACK) previous.shift();
+          }
+        }
+        return estimates;
+      }
+
+      function refreshGoldModel() {
+        if (!goldModelRefresh) {
+          const requests = [fetchGoldPrices(), callBackend('getGoldData').then(processGoldData)];
+          if (typeof sessionToken !== 'undefined' && sessionToken) {
+            requests.push(callBackend('getNavData').then(updateGoldActuals));
+          }
+          if (!goldHistoryLoaded) {
+            requests.push(fetch('gold-market-history.json?v=20261130').then(response => {
+              if (!response.ok) throw new Error('Could not load gold market history');
+              return response.json();
+            }).then(rows => {
+              goldHistoricalPrices = rows;
+              goldHistoryLoaded = true;
+            }));
+          }
+          goldModelRefresh = Promise.allSettled(requests).then(() => {
+            renderGoldForecast();
+            drawGoldDashboard();
+          }).catch(console.warn).finally(() => { goldModelRefresh = null; });
+        }
+        return goldModelRefresh;
       }
 
       function renderGoldForecast() {
-        const history = goldNavHistory();
+        const rows = goldNavHistory();
+        const marketRows = rows.filter(row => [row[1], row[2]].every(value => positiveGoldNumber(value) !== null));
+        const history = marketRows.filter(row => positiveGoldNumber(row[3]) !== null);
         const gld = goldMarketData.find(item => item.id === 'GLD' && item.hasQuote);
         const fx = goldMarketData.find(item => item.id === 'USDTHB' && item.hasQuote);
         const forecast = history.length >= GOLD_NAV_LOOKBACK && gld && fx
@@ -3608,33 +3687,44 @@
           return label + ' ' + item.price.toFixed(decimals) + ' ' + unit + ' (' + stamp + ')';
         }
 
-        const lastRow = history.at(-1);
-        const lastDate = new Date(lastRow?.[0]);
-        const historyDate = Number.isFinite(lastDate.getTime())
-          ? lastDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok' })
-          : formatShortDate(lastRow?.[0]);
         document.getElementById('goldForecastQuotes').textContent =
-          describeQuote(gld, 'GLD', 'USD', 2) + ' · ' + describeQuote(fx, 'USD/THB', 'บาท/USD', 4) +
-          (historyDate ? ' · ข้อมูล NAV ถึง ' + historyDate : '');
+          describeQuote(gld, 'GLD', 'USD', 2) + ' · ' + describeQuote(fx, 'USD/THB', 'บาท/USD', 4);
+        const actual = rows.filter(row => positiveGoldNumber(row[3]) !== null).at(-1);
+        document.getElementById('goldForecastCoverage').textContent =
+          'ราคาย้อนหลังถึง ' + (marketRows.at(-1)?.[0] || '—') +
+          ' · NAV จริงถึง ' + (actual?.[0] || '—') +
+          ' · ฐานคำนวณที่จับคู่ครบถึง ' + (history.at(-1)?.[0] || '—');
 
         let modelError = 0;
+        let comparableError = 0;
         let originalError = 0;
         let count = 0;
-        goldNavBacktest(history).forEach((estimated, row) => {
+        let comparableCount = 0;
+        goldNavBacktest(rows).forEach((estimated, row) => {
+          const nav = positiveGoldNumber(row[3]);
+          if (nav === null) return;
+          const error = Math.abs(estimated - nav);
+          modelError += error;
+          count++;
           const original = positiveGoldNumber(row[4]);
           if (original === null) return;
-          modelError += Math.abs(estimated - row[3]);
-          originalError += Math.abs(original - row[3]);
-          count++;
+          comparableError += error;
+          originalError += Math.abs(original - nav);
+          comparableCount++;
         });
-        document.getElementById('goldForecastAccuracy').textContent = count
-          ? 'ทดสอบย้อนหลัง ' + count + ' วัน ด้วยข้อมูล 20 วันก่อนหน้า · คลาดเคลื่อนเฉลี่ย ' +
-            (modelError / count).toFixed(4) + ' บาท/หน่วย (สูตรเดิม ' + (originalError / count).toFixed(4) + ')'
+        let accuracy = count
+          ? 'ทดสอบย้อนหลัง ' + count + ' วัน · คลาดเคลื่อนเฉลี่ย ' + (modelError / count).toFixed(4) + ' บาท/หน่วย'
           : 'ข้อมูลยังไม่พอสำหรับทดสอบย้อนหลัง';
+        if (comparableCount) {
+          accuracy += ' · เทียบสูตรเดิมใน ' + comparableCount + ' วันเดียวกัน ' +
+            (comparableError / comparableCount).toFixed(4) + ' เทียบกับ ' + (originalError / comparableCount).toFixed(4);
+        }
+        document.getElementById('goldForecastAccuracy').textContent = accuracy;
       }
 
       function drawGoldDashboard() {
-        if(goldDataRaw.length === 0) return;
+        const rows = goldNavHistory();
+        if (rows.length === 0 || !window.google?.visualization?.DataTable) return;
         const chartDiv = document.getElementById('gold_chart_div');
         if (!chartDiv) return;
 
@@ -3644,11 +3734,9 @@
         dt.addColumn('number', 'NAV จริง');
         dt.addColumn('number', 'คาดการณ์ (SPDR Model)');
 
-        const estimates = goldNavBacktest(goldNavHistory());
-        const dateLabel = value => typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
-          ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok', day: '2-digit', month: '2-digit' })
-          : formatShortDate(value);
-        goldDataRaw.forEach(row => {
+        const estimates = goldNavBacktest(rows);
+        const dateLabel = value => formatShortDate(value);
+        rows.forEach(row => {
           const navReal = positiveGoldNumber(row[3]);
           const navFore = estimates.get(row) ?? null;
           if (navReal !== null || navFore !== null) {
@@ -3673,7 +3761,7 @@
         new google.visualization.LineChart(chartDiv).draw(GpfNumbers.googleData(dt), options);
 
         var tableHtml = '<table><thead><tr><th>วันที่</th><th>NAV จริง</th><th>คาดการณ์ (SPDR)</th><th>ส่วนต่าง</th></tr></thead><tbody>';
-        goldDataRaw.slice(-15).reverse().forEach(row => {
+        rows.slice(-15).reverse().forEach(row => {
           const navReal = positiveGoldNumber(row[3]);
           const navFore = estimates.get(row);
           const diff = navReal !== null && navFore !== undefined ? navReal - navFore : null;
