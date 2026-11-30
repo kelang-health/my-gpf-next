@@ -3615,16 +3615,21 @@
           const date = goldDateKey(row[0]);
           if (date) rows.set(date, [date, ...row.slice(1)]);
         }
-        for (const [date, gld, fx] of goldHistoricalPrices) {
-          const existing = rows.get(date);
-          if (positiveGoldNumber(existing?.[1]) === null || positiveGoldNumber(existing?.[2]) === null) {
-            rows.set(date, [date, gld, fx, existing?.[3], existing?.[4]]);
-          }
-        }
         for (const [date, nav] of goldActualNav) {
           const row = rows.get(date) || [date];
           if (positiveGoldNumber(row[3]) === null) row[3] = nav;
           rows.set(date, row);
+        }
+        for (const [date, gld, fx] of goldHistoricalPrices) {
+          const row = rows.get(date);
+          if (!row && positiveGoldNumber(gld) === null) continue;
+          rows.set(date, [
+            date,
+            positiveGoldNumber(row?.[1]) ?? gld,
+            positiveGoldNumber(row?.[2]) ?? fx,
+            row?.[3],
+            row?.[4]
+          ]);
         }
         return Array.from(rows.values()).sort((a, b) => a[0].localeCompare(b[0]));
       }
@@ -3652,7 +3657,7 @@
             requests.push(callBackend('getNavData').then(updateGoldActuals));
           }
           if (!goldHistoryLoaded) {
-            requests.push(fetch('gold-market-history.json?v=20261130').then(response => {
+            requests.push(fetch('gold-market-history.json?v=2').then(response => {
               if (!response.ok) throw new Error('Could not load gold market history');
               return response.json();
             }).then(rows => {
@@ -3760,13 +3765,13 @@
 
         new google.visualization.LineChart(chartDiv).draw(GpfNumbers.googleData(dt), options);
 
-        var tableHtml = '<table><thead><tr><th>วันที่</th><th>NAV จริง</th><th>คาดการณ์ (SPDR)</th><th>ส่วนต่าง</th></tr></thead><tbody>';
+        var tableHtml = '<table><thead><tr><th>วันที่</th><th>USD/THB (บาทต่อดอลลาร์)</th><th>SPDR GLD (ดอลลาร์ต่อหน่วย)</th><th>NAV จริง</th><th>คาดการณ์ (SPDR)</th><th>ส่วนต่าง</th></tr></thead><tbody>';
         rows.slice(-15).reverse().forEach(row => {
           const navReal = positiveGoldNumber(row[3]);
           const navFore = estimates.get(row);
           const diff = navReal !== null && navFore !== undefined ? navReal - navFore : null;
           const diffClass = diff === null ? '' : (diff >= 0 ? 'positive' : 'negative');
-          tableHtml += `<tr><td style="text-align:left">${dateLabel(row[0])}</td><td>${navReal?.toFixed(2) ?? '—'}</td><td style="color:#7c3aed">${navFore?.toFixed(2) ?? '—'}</td><td><span class="${diffClass}">${diff === null ? '—' : (diff > 0 ? '+' : '') + diff.toFixed(2)}</span></td></tr>`;
+          tableHtml += `<tr><td style="text-align:left">${dateLabel(row[0])}</td><td>${positiveGoldNumber(row[2])?.toFixed(3) ?? '—'}</td><td>${positiveGoldNumber(row[1])?.toFixed(2) ?? '—'}</td><td>${navReal?.toFixed(2) ?? '—'}</td><td style="color:#7c3aed">${navFore?.toFixed(2) ?? '—'}</td><td><span class="${diffClass}">${diff === null ? '—' : (diff > 0 ? '+' : '') + diff.toFixed(2)}</span></td></tr>`;
         });
         const tableDiv = document.getElementById('gold_table_div');
         if (tableDiv) tableDiv.innerHTML = tableHtml + '</tbody></table>';
