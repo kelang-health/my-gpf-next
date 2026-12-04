@@ -1143,7 +1143,7 @@
     </div>
 
     <!-- ADMIN MODAL -->
-    <div id="adminModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="adminModal" role="dialog" aria-modal="true" aria-label="จัดการผู้ใช้งานและ LINE" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
       <div class="pastel-card rounded-3xl max-w-2xl w-full p-6 shadow-2xl bg-white max-h-[90vh] overflow-y-auto">
         <div class="flex justify-between items-center pb-3 border-b border-purple-100 mb-4">
           <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
@@ -1155,7 +1155,7 @@
 
         <div class="flex border-b border-purple-100 mb-4 text-xs font-medium">
           <button id="tabBtnKeys" onclick="switchAdminTab('keys')" class="py-2 px-3 border-b-2 border-purple-600 text-purple-600 font-bold">ตั้งค่า API Keys & AI Engine</button>
-          <button id="tabBtnUsers" onclick="switchAdminTab('users')" class="py-2 px-3 text-slate-400 border-b-2 border-transparent">จัดการผู้ใช้ (Users)</button>
+          <button id="tabBtnUsers" onclick="switchAdminTab('users')" class="py-2 px-3 text-slate-400 border-b-2 border-transparent">ผู้ใช้งานและ LINE</button>
         </div>
 
         <div id="tabKeysContent" class="space-y-4 text-xs">
@@ -1217,32 +1217,7 @@
         </div>
 
         <div id="tabUsersContent" class="hidden space-y-3 text-xs">
-          <form onsubmit="handleSaveUser(event)" class="bg-purple-50/50 p-3 rounded-2xl border border-purple-100 space-y-2">
-            <div class="grid grid-cols-2 gap-2">
-              <input type="text" id="uUsername" placeholder="Username" required class="bg-white border border-purple-200 rounded-xl px-3 py-1.5">
-              <input type="text" id="uPassword" placeholder="Password" required class="bg-white border border-purple-200 rounded-xl px-3 py-1.5">
-              <input type="text" id="uFullName" placeholder="ชื่อ-นามสกุล" required class="bg-white border border-purple-200 rounded-xl px-3 py-1.5">
-              <select id="uRole" class="bg-white border border-purple-200 rounded-xl px-3 py-1.5">
-                <option value="user">User</option>
-                <option value="admin">Admin</option>
-              </select>
-            </div>
-            <button type="submit" class="w-full bg-purple-600 hover:bg-purple-700 text-white py-2 rounded-xl font-semibold">เพิ่ม/อัปเดตผู้ใช้งาน</button>
-          </form>
 
-          <div class="overflow-x-auto">
-            <table class="w-full text-xs text-left border border-purple-100 rounded-xl">
-              <thead class="bg-purple-50 text-purple-700 font-bold">
-                <tr>
-                  <th class="p-2 border">Username</th>
-                  <th class="p-2 border">ชื่อ-นามสกุล</th>
-                  <th class="p-2 border">สิทธิ์</th>
-                  <th class="p-2 border text-center">จัดการ</th>
-                </tr>
-              </thead>
-              <tbody id="adminUsersTableBody"></tbody>
-            </table>
-          </div>
         </div>
       </div>
     </div>
@@ -3791,6 +3766,7 @@
         if (tab === 'keys') {
           document.getElementById('tabKeysContent').classList.remove('hidden');
           document.getElementById('tabUsersContent').classList.add('hidden');
+          loadAdminConfig();
           document.getElementById('tabBtnKeys').classList.add('border-purple-600', 'text-purple-600', 'font-bold');
           document.getElementById('tabBtnUsers').classList.remove('border-purple-600', 'text-purple-600', 'font-bold');
         } else {
@@ -3833,60 +3809,6 @@
         } catch (e) { Swal.fire('ข้อผิดพลาด', e.message, 'error'); }
       }
 
-      async function loadAdminUsers() {
-        try {
-          const users = await callBackend('getUsersList');
-          const tbody = document.getElementById('adminUsersTableBody');
-          tbody.onclick=e=>{const button=e.target.closest('button[data-delete-user]');if(button)deleteUser(button.dataset.deleteUser);};
-          tbody.innerHTML = '';
-          users.forEach(u => {
-            tbody.innerHTML += `
-              <tr class="border-b border-purple-50 hover:bg-purple-50/30">
-                <td class="p-2">${GpfSecurity.escape(u.username)}</td>
-                <td class="p-2">${GpfSecurity.escape(u.fullName)}</td>
-                <td class="p-2"><span class="px-2 py-0.5 rounded text-[10px] font-semibold ${u.role === 'admin' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100'}">${GpfSecurity.escape(u.role)}</span></td>
-                <td class="p-2 text-center">
-                  <button data-delete-user="${GpfSecurity.escape(u.username)}" class="text-rose-500 hover:text-rose-700 text-xs"><i class="fa-solid fa-trash"></i></button>
-                </td>
-              </tr>
-            `;
-          });
-        } catch (e) { console.error(e); }
-      }
-
-      async function handleSaveUser(e) {
-        e.preventDefault();
-        const userData = {
-          username: document.getElementById('uUsername').value,
-          password: document.getElementById('uPassword').value,
-          fullName: document.getElementById('uFullName').value,
-          role: document.getElementById('uRole').value
-        };
-
-        try {
-          const res = await callBackend('saveUser', { userData: userData });
-          Swal.fire('สำเร็จ', res.message || 'บันทึกผู้ใช้เรียบร้อย', 'success');
-          loadAdminUsers();
-        } catch (err) { Swal.fire('ข้อผิดพลาด', err.message, 'error'); }
-      }
-
-      function deleteUser(username) {
-        Swal.fire({
-          title: 'ยืนยันการลบ?',
-          text: `ต้องการลบผู้ใช้ ${username} หรือไม่?`,
-          icon: 'warning',
-          showCancelButton: true
-        }).then(async res => {
-          if (res.isConfirmed) {
-            try {
-              const r = await callBackend('deleteUser', { username: username });
-              Swal.fire('ลบแล้ว', r.message, 'success');
-              loadAdminUsers();
-            } catch (err) { Swal.fire('ข้อผิดพลาด', err.message, 'error'); }
-          }
-        });
-      }
-
       window.addEventListener('resize', function() {
         if(!document.getElementById('page-portfolio').classList.contains('hidden') && ytdData.length > 0) updateDashboard(); 
         if(!document.getElementById('page-daily').classList.contains('hidden') && dailyRecords.length > 0) drawDailyDashboard();
@@ -3919,5 +3841,7 @@
 <script src="broker-drawdown.js?v=20261021-1"></script>
 <script src="quick-menu.js?v=20261117-1"></script>
 <script src="line-auth.js?v=20261117-menu6"></script>
+<link rel="stylesheet" href="admin-users.css?v=20261204-1">
+<script src="admin-users.js?v=20261204-1"></script>
 </body>
 </html>

@@ -45,3 +45,12 @@ Formula reference: https://help.portfolio-performance.info/en/reference/view/rep
 `webull-view.js` separates missing/partial balances from verified zeros. A legacy response with all-zero totals and no holdings is unverified, so it displays an em dash instead of asserting an empty account. The v2 backend declares `schemaVersion: webull-v2` with per-account `balanceStatus` and `positionsStatus`. Totals require every same-currency account to have valid values. Other currencies are never added without FX conversion. Unknown last prices are not replaced with cost basis.
 
 The Apps Script correction is deployed separately from GitHub Pages. It uses Webull Trading OpenAPI GET endpoints and documented HMAC-SHA1/x-* headers, validates HTTP/business errors and response schemas, and retains credentials only in Script Properties. Deploying frontend changes alone cannot repair the upstream connection. Live backend authorization/deployment must be verified separately.
+
+
+## Admin users and LINE (2026-12-04)
+
+Sign in with an existing admin account and open Admin Control Center → ผู้ใช้งานและ LINE. Search/filter accounts, create or edit a user, delete another user, and remove another user's LINE binding. Passwords are never returned by the listing API; leave the password blank when editing to preserve it. LINE status distinguishes unlinked, linked and password-invalidated bindings that need relinking. Configuration indicators do not prove bot delivery or friendship status.
+
+Backend: NAV2026 deployment v62 at the existing exec URL. Added AdminUsers.gs and four authenticated routes: getAdminUsers, saveAdminUser, deleteAdminUser, adminUnlinkLine. Old saveUser/deleteUser routes request a page reload to prevent bypassing account guards. The server protects the current admin and the last admin and checks an HMAC revision before edits/removal. Deletion removes the user record and LINE bindings; investment history remains in its original tables. Restore backend v61 and frontend 0adcee4 to roll back this release together.
+
+Validation: eight synthetic backend tests; browser search and create with synthetic accounts; live read-only smoke test passed with 16 accounts and LINE enabled. No live account mutations were performed during validation. Live admin UI still requires an admin sign-in; the existing member session is preserved.
